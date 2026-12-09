@@ -1,6 +1,6 @@
 # Khyber's Resume
 
-[All versions](https://kkysen.github.io/me/) | [View as HTML](https://kkysen.github.io/me/Resume-Khyber-Sen.html) | [Download as PDF](https://kkysen.github.io/me/Resume-Khyber-Sen.pdf)
+[All versions](https://kkysen.github.io/me/) | [View as HTML](https://kkysen.github.io/me/Resume-Khyber-Sen.html) | [Download as PDF](https://kkysen.github.io/me/Resume-Khyber-Sen.pdf) | [Download as Word](https://kkysen.github.io/me/Resume-Khyber-Sen.docx)
 
 ![Khyber Sen's Resume, page 1](https://kkysen.github.io/me/Resume-Khyber-Sen_1.png)
 ![Khyber Sen's Resume, page 2](https://kkysen.github.io/me/Resume-Khyber-Sen_2.png)
