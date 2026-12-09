@@ -8,6 +8,7 @@ dependencies = [
     "python-docx>=1.2.0",
     "rendercv[full]",
     "ruamel-yaml>=0.19.1",
+    "uharfbuzz>=0.57.0",
 ]
 
 [tool.uv]

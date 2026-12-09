@@ -20,6 +20,7 @@ from typing import Protocol, cast
 
 import lxml.etree
 import rendercv_fonts
+import uharfbuzz as hb
 from fontTools import subset
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -322,3 +323,22 @@ def advance_em(char: str) -> float:
     assert cmap is not None
     glyph = cmap[ord(char)]
     return table(font, "hmtx", Hmtx).metrics[glyph][0] / table(font, "head", Head).unitsPerEm
+
+
+def style_name(bold: bool, italic: bool) -> str:
+    return ("Bold" if bold else "") + ("Italic" if italic else "") or "Regular"
+
+
+@cache
+def shaper(style: str) -> hb.Font:
+    return hb.Font(hb.Face(truetype(style)))
+
+
+def text_width(text: str, bold: bool, italic: bool, size: float) -> float:
+    """How wide Word sets `text` in XCharter at `size`, kerned and with ligatures, in the same units as `size`."""
+    font = shaper(style_name(bold, italic))
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(font, buf, {"kern": True, "liga": True})
+    return sum(p.x_advance for p in buf.glyph_positions) / font.face.upem * size

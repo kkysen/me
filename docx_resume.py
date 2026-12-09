@@ -12,7 +12,7 @@ import copy
 import io
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import cast
@@ -33,7 +33,7 @@ from docx.text.run import Run
 from pydantic_extra_types.color import Color as PydanticColor
 from rendercv.schema.models.rendercv_model import RenderCVModel
 
-from docx_fonts import FAMILY, advance_em, cap_height_em, embed_fonts
+from docx_fonts import FAMILY, advance_em, cap_height_em, embed_fonts, text_width
 
 ROOT = Path(__file__).parent
 FONT = FAMILY
@@ -215,6 +215,49 @@ def html_to_blocks(html: str) -> list[Block]:
     parser.feed(html)
     parser.close()
     return [b for b in parser.blocks if any(r.text for r in b.runs)]
+
+
+def split_spans(spans: list[Span], index: int) -> tuple[list[Span], list[Span]]:
+    """Split `spans` at a character index into their joined text."""
+    left: list[Span] = []
+    right: list[Span] = []
+    start = 0
+    for span in spans:
+        end = start + len(span.text)
+        if end <= index:
+            left.append(span)
+        elif start >= index:
+            right.append(span)
+        else:
+            left.append(replace(span, text=span.text[: index - start]))
+            right.append(replace(span, text=span.text[index - start :]))
+        start = end
+    return left, right
+
+
+def spans_width(spans: list[Span], size: float) -> float:
+    # Word doesn't kern across runs, so measure each run on its own.
+    return sum(text_width(s.text, s.bold, s.italic, size) for s in spans)
+
+
+def break_line(spans: list[Span], width: float, size: float) -> tuple[list[Span], list[Span]]:
+    """Split `spans` into the first line and the rest where Word would wrap them at `width`, both in points.
+
+    Like Word, break after the last space or hyphen whose text before it fits, letting spaces hang past the end.
+    """
+    text = "".join(s.text for s in spans)
+    if spans_width(spans, size) <= width:
+        return spans, []
+    best = None
+    for end in (i + 1 for i, c in enumerate(text) if c in " -"):
+        if spans_width(split_spans(spans, len(text[:end].rstrip(" ")))[0], size) > width:
+            break
+        best = end
+    if best is None:
+        return spans, []
+    first, rest = split_spans(spans, best)
+    first[-1] = replace(first[-1], text=first[-1].text.rstrip(" "))
+    return first, rest
 
 
 def length(value: str, em: float) -> Length:
@@ -551,28 +594,39 @@ class ResumeDocx:
         tabs = p.paragraph_format.tab_stops
         date_width = length(design.entries.date_and_location_width, self.em)
         gap = length(design.entries.space_between_columns, self.em)
+        column_width = Emu(self.text_width - date_width - gap)
         location = getattr(entry, "location", None)
         if section_type == "EducationEntry":
-            # Push the location (e.g. a gap year) right, next to the dates, like `EducationEntry.j2.typ`.
             school = f"**{entry.institution}**"  # pyright: ignore[reportAttributeAccessIssue]
             details = lines[0].removeprefix(school).removeprefix(",").strip()
             if location and details.endswith(location):
                 details = details[: -len(location)].rstrip()
             else:
                 location = None
-            self.add_runs(p, self.inline(school + (f", {details}" if details else "")))
-            if location:
-                tabs.add_tab_stop(Emu(self.text_width - date_width - gap), WD_TAB_ALIGNMENT.RIGHT)
-                p.add_run("\t")
-                self.add_runs(p, self.inline(location))
+            title = self.inline(school + (f", {details}" if details else ""))
         else:
-            self.add_runs(p, self.inline(lines[0]))
+            location = None
+            title = self.inline(lines[0])
+        rest: list[Span] = []
         if date:
             # Wrap the title short of the date column, with the date in the right indent, like the PDF's two columns.
             p.paragraph_format.right_indent = Emu(date_width + gap)
             tabs.add_tab_stop(self.text_width, WD_TAB_ALIGNMENT.RIGHT)
+            if not location:
+                # Break a long title where Word would wrap it, so the date goes on its first line, like the PDF.
+                title, rest = break_line(title, column_width.pt, self.body_pt)
+        self.add_runs(p, title)
+        if location:
+            # Push the location (e.g. a gap year) right, next to the dates, like `EducationEntry.j2.typ`.
+            tabs.add_tab_stop(column_width, WD_TAB_ALIGNMENT.RIGHT)
+            p.add_run("\t")
+            self.add_runs(p, self.inline(location))
+        if date:
             p.add_run("\t")
             self.add_runs(p, self.inline(date))
+        if rest:
+            p.add_run().add_break()
+            self.add_runs(p, rest)
         if logo := getattr(entry, "logo", None):
             self.logo(p, logo)
         return p
