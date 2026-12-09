@@ -69,6 +69,7 @@ Textual outputs committed in the repo:
 Binary outputs in `rendercv_output/`, `.gitignore`d, and hosted via GitHub Pages:
 - `.html` HTML
 - `.pdf` PDF
+- `.docx` Word, made by `docx_resume.py` from the same model as the HTML
 - `.png` PNGs
 
 For auto re-render as you edit, run `just watch <version>`, e.g. `just watch Resume-Khyber-Sen-Transit`.
@@ -79,4 +80,4 @@ This watches the generated YAML, so re-run `uv run python build.py` after editin
 On every push to `main`, [`.github/workflows/resume.yml`](.github/workflows/resume.yml) renders every version
 and deploys `rendercv_output/` to GitHub Pages at <https://kkysen.github.io/me/>,
 with `index.html` linking to each version,
-so the PDF/HTML/PNGs are always hosted from the current source, without committing generated binaries to git.
+so the PDF/HTML/Word/PNGs are always hosted from the current source, without committing generated binaries to git.

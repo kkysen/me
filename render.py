@@ -12,6 +12,7 @@ but leaves email and phone links plain.
 RenderCV's HTML is its Markdown output styled as a GitHub README.
 This instead renders `templates/html/Full.html` from the model, like the Typst output,
 so the HTML can look like the PDF, logos and all.
+It also writes a Word `.docx` next to the HTML, from the same model, with `docx_resume.py`.
 """
 
 import re
@@ -20,7 +21,10 @@ import sys
 import markdown
 from rendercv.cli.entry_point import entry_point
 from rendercv.renderer import html
+from rendercv.renderer.path_resolver import resolve_rendercv_file_path
 from rendercv.renderer.templater import model_processor, templater
+
+from docx_resume import write_docx
 
 markdown_to_typst = model_processor.markdown_to_typst
 
@@ -71,7 +75,10 @@ def render_html_from_model(rendercv_model, _markdown: str) -> str:
     env = templater.get_jinja2_environment(rendercv_model._input_file_path)
     env.filters["markdown"] = markdown_to_html
     env.filters["markdown_inline"] = markdown_inline_to_html
+    html_path = resolve_rendercv_file_path(rendercv_model, rendercv_model.settings.render_command.html_path)
     rendercv_model = model_processor.process_model(rendercv_model, "markdown")
+    # RenderCV has no Word output, so write it next to the HTML, from the same model.
+    write_docx(rendercv_model, markdown_to_html, html_path.with_suffix(".docx"))
     return templater.render_single_template("html", "Full.html", rendercv_model)
 
 

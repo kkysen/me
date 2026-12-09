@@ -4,6 +4,7 @@ version = "2026.9.17"
 requires-python = ">=3.14"
 dependencies = [
     "pypdf>=6.21.4",
+    "python-docx>=1.2.0",
     "rendercv[full]",
     "ruamel-yaml>=0.19.1",
 ]
