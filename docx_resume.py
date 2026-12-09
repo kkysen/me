@@ -4,9 +4,8 @@ Built from the same Markdown-processed model as `templates/html/Full.html`,
 with each field's Markdown turned into HTML by `render.py` and then into Word runs,
 so links, emphasis, en dashes, and nested sub-bullets match the HTML.
 
-Word can't embed the PDF's CFF-based XCharter font,
-and the apps a `.docx` usually ends up in (Google Docs, ATS parsers) ignore embedded fonts anyway,
-so this uses Georgia, the closest serif installed nearly everywhere.
+It uses the PDF's XCharter, embedded by `docx_fonts.py`,
+so Word lays it out like the PDF, with the same line breaks and page breaks.
 """
 
 import copy
@@ -34,12 +33,25 @@ from docx.text.run import Run
 from pydantic_extra_types.color import Color as PydanticColor
 from rendercv.schema.models.rendercv_model import RenderCVModel
 
+from docx_fonts import FAMILY, cap_height_em, embed_fonts
+
 ROOT = Path(__file__).parent
-FONT = "Georgia"
+FONT = FAMILY
 # Typst sets lines from cap height to baseline, so a line's pitch is the cap height plus the leading.
-CAP_HEIGHT_EM = 0.65
-# Typst's gaps between blocks come out at about this fraction of their nominal size, measured off the PDF.
-GAP_SCALE = 0.65
+CAP_HEIGHT_EM = cap_height_em()
+# The PDF's top-level bullet is 13pt, so its line stands this much taller than plain text, measured off the PDF.
+BULLET_LINE_EXTRA = Pt(2.0)
+# How much higher Word must start a page for its first baseline to land where the PDF's does, measured off the PDF.
+TOP_MARGIN_SHIFT = Pt(3.5)
+# Spacing around section titles, measured so their baselines land as in the PDF.
+SECTION_TITLE_SPACE_ABOVE = Pt(8.6)
+FIRST_SECTION_TITLE_SPACE_ABOVE = Pt(5.9)
+SECTION_TITLE_SPACE_BELOW = Pt(5.8)
+# Spacing above the header's two lines of links, measured the same way.
+HEADER_CONTACT_SPACE_ABOVE = Pt(2.8)
+HEADER_WEB_SPACE_ABOVE = Pt(4.1)
+# The name's exact line height, measured so its baseline lands as in the PDF.
+NAME_LINE_HEIGHT_EM = 0.99
 # The logo box in the left margin, as in `ExperienceEntry.j2.typ`.
 LOGO_WIDTH = Length(int(0.39 * 914400))
 LOGO_HEIGHT = Length(int(0.24 * 914400))
@@ -72,6 +84,27 @@ PPR_AFTER_PBDR = (
     "w:rPr",
     "w:sectPr",
     "w:pPrChange",
+)
+
+# The `w:rPr` children that the schema puts after `w:kern`.
+RPR_AFTER_KERN = (
+    "w:position",
+    "w:sz",
+    "w:szCs",
+    "w:highlight",
+    "w:u",
+    "w:effect",
+    "w:bdr",
+    "w:shd",
+    "w:fitText",
+    "w:vertAlign",
+    "w:rtl",
+    "w:cs",
+    "w:em",
+    "w:lang",
+    "w:eastAsianLayout",
+    "w:specVanish",
+    "w:oMath",
 )
 
 
@@ -223,7 +256,8 @@ class ResumeDocx:
         right_margin = length(design.page.right_margin, self.em)
         section.page_width = page_width
         section.page_height = Pt(11 * 72)
-        section.top_margin = length(design.page.top_margin, self.em)
+        # Typst puts a page's first cap height at the margin, but Word puts its exact line's top there.
+        section.top_margin = Pt(length(design.page.top_margin, self.em).pt - TOP_MARGIN_SHIFT.pt)
         section.bottom_margin = length(design.page.bottom_margin, self.em)
         section.left_margin = self.left_margin
         section.right_margin = right_margin
@@ -237,9 +271,17 @@ class ResumeDocx:
         normal.font.name = FONT
         normal.font.size = Pt(self.body_pt)
         normal.font.color.rgb = self.body_color
-        r_fonts = normal.element.get_or_add_rPr().get_or_add_rFonts()
+        r_pr = normal.element.get_or_add_rPr()
+        r_fonts = r_pr.get_or_add_rFonts()
         for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
             r_fonts.set(qn(f"w:{attr}"), FONT)
+        # Kern and make ligatures like Typst does, so lines are as wide as the PDF's.
+        kern = OxmlElement("w:kern")
+        kern.set(qn("w:val"), "2")
+        r_pr.insert_element_before(kern, *RPR_AFTER_KERN)
+        ligatures = OxmlElement("w14:ligatures")
+        ligatures.set(qn("w14:val"), "standard")
+        r_pr.append(ligatures)
         fmt = normal.paragraph_format
         fmt.space_before = 0
         fmt.space_after = 0
@@ -332,9 +374,6 @@ class ResumeDocx:
         hyperlink.append(run._r)
         paragraph._p.append(hyperlink)
 
-    def gap(self, typst_length: str) -> Length:
-        return Pt(length(typst_length, self.em).pt * GAP_SCALE)
-
     def paragraph(self, space_before: Length | int = 0) -> Paragraph:
         p = self.doc.add_paragraph()
         p.paragraph_format.space_before = space_before
@@ -350,9 +389,16 @@ class ResumeDocx:
         return runs
 
     def add_blocks(self, markdown: str, first_space: Length | int, item_space: Length) -> list[Paragraph]:
+        """Add paragraphs and list items, the first `first_space` below what's above, the rest `item_space` apart.
+
+        Sub-bullets are always the PDF's space between highlights apart.
+        """
         paragraphs = []
         for i, block in enumerate(html_to_blocks(self.markdown_to_html(markdown))):
-            p = self.paragraph(first_space if i == 0 else item_space)
+            space = first_space if i == 0 else self.nested_item_space if block.level else item_space
+            if block.level == 0:
+                space = Pt(Length(space).pt + BULLET_LINE_EXTRA.pt)
+            p = self.paragraph(space)
             if block.level is not None:
                 p_pr = p._p.get_or_add_pPr()
                 num_pr = p_pr.get_or_add_numPr()
@@ -367,7 +413,8 @@ class ResumeDocx:
         design = self.design
         name_size = length(design.typography.font_size.name, self.em)
         p = self.paragraph()
-        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        # Exactly spaced, to put the name's baseline where the PDF has it.
+        p.paragraph_format.line_spacing = Pt(NAME_LINE_HEIGHT_EM * name_size.pt)
         # The name centered, with the top note right-aligned on the same baseline.
         tabs = p.paragraph_format.tab_stops
         tabs.add_tab_stop(Emu(self.text_width // 2), WD_TAB_ALIGNMENT.CENTER)
@@ -390,7 +437,7 @@ class ResumeDocx:
             if not line:
                 continue
             # The PDF spaces its two lines of links a bit apart.
-            p = self.paragraph(Pt(4) if line is web else 0)
+            p = self.paragraph(HEADER_WEB_SPACE_ABOVE if line is web else HEADER_CONTACT_SPACE_ABOVE)
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             for i, connection in enumerate(line):
                 if i:
@@ -399,8 +446,7 @@ class ResumeDocx:
 
     def section_title(self, title: str, first: bool) -> None:
         design = self.design
-        space_above = design.section_titles.space_above if not first else design.header.space_below_connections
-        p = self.paragraph(self.gap(space_above))
+        p = self.paragraph(FIRST_SECTION_TITLE_SPACE_ABOVE if first else SECTION_TITLE_SPACE_ABOVE)
         fmt = p.paragraph_format
         fmt.keep_with_next = True
         size = length(design.typography.font_size.section_titles, self.em)
@@ -414,7 +460,7 @@ class ResumeDocx:
         p_pr.insert_element_before(border, *PPR_AFTER_PBDR)
         thickness = length(design.section_titles.line_thickness, self.em).pt
         add_child(border, "w:bottom", val="single", sz=str(max(2, round(thickness * 8))), space="1", color="auto")
-        self.next_space = length(design.section_titles.space_below, self.em)
+        self.next_space = SECTION_TITLE_SPACE_BELOW
 
     def logo(self, paragraph: Paragraph, name: str) -> None:
         """Float the logo in the left margin, centered on the title line, like the PDF."""
@@ -523,9 +569,10 @@ class ResumeDocx:
 
     def sections(self) -> None:
         design = self.design
-        between_text = self.gap(design.sections.space_between_text_based_entries)
-        between_regular = self.gap(design.sections.space_between_regular_entries)
+        between_text = length(design.sections.space_between_text_based_entries, self.em)
+        between_regular = length(design.sections.space_between_regular_entries, self.em)
         item_space = length(design.entries.highlights.space_between_items, self.em)
+        self.nested_item_space = item_space
         above_highlights = length(design.entries.highlights.space_above, self.em)
         for s_i, section in enumerate(self.model.cv.rendercv_sections):
             self.section_title(section.title, s_i == 0)
@@ -536,7 +583,7 @@ class ResumeDocx:
                         self.add_blocks(entry, self.next_space, between_text)
                         self.next_space = between_text
                     case "BulletEntry":
-                        self.add_blocks(f"- {entry.bullet}", self.next_space if e_i == 0 else item_space, item_space)
+                        self.add_blocks(f"- {entry.bullet}", self.next_space if e_i == 0 else between_text, between_text)
                     case "OneLineEntry":
                         self.add_blocks(entry.main_column, self.next_space, between_text)
                         self.next_space = between_text
@@ -556,10 +603,12 @@ class ResumeDocx:
                             title.paragraph_format.keep_with_next = True
                         for p in paragraphs:
                             p.paragraph_format.keep_together = True
-                        self.next_space = between_regular
+                        # `ExperienceEntry.j2.typ` wraps each entry in a block, which takes the text-based spacing.
+                        between = between_text if section.entry_type == "ExperienceEntry" else between_regular
+                        self.next_space = between
                         if getattr(entry, "logo", None) and len(paragraphs) == 1:
                             # The logo is taller than the title line, so make room before the next entry's logo.
-                            self.next_space = Pt(between_regular.pt + 0.1 * 72)
+                            self.next_space = Pt(between.pt + 0.1 * 72)
 
     def build(self) -> DocumentObject:
         self.next_space: Length | int = 0
@@ -569,4 +618,6 @@ class ResumeDocx:
 
 
 def write_docx(model: RenderCVModel, markdown_to_html: Callable[[str], str], path: Path) -> None:
-    ResumeDocx(model, markdown_to_html).build().save(str(path))
+    docx = io.BytesIO()
+    ResumeDocx(model, markdown_to_html).build().save(docx)
+    path.write_bytes(embed_fonts(docx.getvalue()))
