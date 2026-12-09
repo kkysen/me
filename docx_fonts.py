@@ -313,3 +313,12 @@ def cap_height_em() -> float:
     """XCharter's cap height, as a fraction of its size."""
     font = TTFont(FONTS_DIR / f"{FAMILY}-Regular.otf")
     return table(font, "OS/2", OS2).sCapHeight / table(font, "head", Head).unitsPerEm
+
+
+def advance_em(char: str) -> float:
+    """How far XCharter advances past `char`, as a fraction of its size."""
+    font = TTFont(FONTS_DIR / f"{FAMILY}-Regular.otf")
+    cmap = font.getBestCmap()
+    assert cmap is not None
+    glyph = cmap[ord(char)]
+    return table(font, "hmtx", Hmtx).metrics[glyph][0] / table(font, "head", Head).unitsPerEm

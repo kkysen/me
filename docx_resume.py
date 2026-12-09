@@ -33,12 +33,15 @@ from docx.text.run import Run
 from pydantic_extra_types.color import Color as PydanticColor
 from rendercv.schema.models.rendercv_model import RenderCVModel
 
-from docx_fonts import FAMILY, cap_height_em, embed_fonts
+from docx_fonts import FAMILY, advance_em, cap_height_em, embed_fonts
 
 ROOT = Path(__file__).parent
 FONT = FAMILY
 # Typst sets lines from cap height to baseline, so a line's pitch is the cap height plus the leading.
 CAP_HEIGHT_EM = cap_height_em()
+# RenderCV's `Preamble.j2.typ` draws a `●` bullet as `text(13pt, [•], baseline: -0.6pt)`.
+BIG_BULLET_SIZE = Pt(13)
+BIG_BULLET_RAISE = Pt(0.6)
 # The PDF's top-level bullet is 13pt, so its line stands this much taller than plain text, measured off the PDF.
 BULLET_LINE_EXTRA = Pt(2.0)
 # How much higher Word must start a page for its first baseline to land where the PDF's does, measured off the PDF.
@@ -299,12 +302,12 @@ class ResumeDocx:
         abstract = OxmlElement("w:abstractNum")
         abstract.set(qn("w:abstractNumId"), str(abstract_id))
         add_child(abstract, "w:multiLevelType", val="multilevel")
-        # (bullet, bullet size in points, text indent, bullet indent) per level, measured off the PDF.
-        levels = [
-            (highlights.bullet, 8.0, 0.15, 0.0),
-            (highlights.nested_bullet, 8.0, 0.28, 0.13),
-        ]
-        for ilvl, (bullet, size, text_in, bullet_in) in enumerate(levels):
+        gap = length(highlights.space_between_bullet_and_text, self.em).pt
+        # Each level's bullet starts where the level above's text does, like Typst's nested lists.
+        bullet_in = 0.0
+        for ilvl, marker in enumerate((highlights.bullet, highlights.nested_bullet)):
+            bullet, size, raise_pt = self.bullet_glyph(marker)
+            text_in = bullet_in + advance_em(bullet) * size + gap
             lvl = add_child(abstract, "w:lvl", ilvl=str(ilvl))
             add_child(lvl, "w:start", val="1")
             add_child(lvl, "w:numFmt", val="bullet")
@@ -312,13 +315,14 @@ class ResumeDocx:
             add_child(lvl, "w:lvlJc", val="left")
             ppr = add_child(lvl, "w:pPr")
             tabs = add_child(ppr, "w:tabs")
-            add_child(tabs, "w:tab", val="num", pos=str(int(text_in * 1440)))
-            add_child(ppr, "w:ind", left=str(int(text_in * 1440)), hanging=str(int((text_in - bullet_in) * 1440)))
+            add_child(tabs, "w:tab", val="num", pos=str(round(text_in * 20)))
+            add_child(ppr, "w:ind", left=str(round(text_in * 20)), hanging=str(round((text_in - bullet_in) * 20)))
             rpr = add_child(lvl, "w:rPr")
             add_child(rpr, "w:rFonts", ascii=FONT, hAnsi=FONT, cs=FONT, hint="default")
-            # Smaller bullets sit on the baseline, so raise them to the middle of the text.
-            add_child(rpr, "w:position", val=str(int((self.body_pt - size) * 0.7)))
-            add_child(rpr, "w:sz", val=str(int(size * 2)))
+            # In half-points.
+            add_child(rpr, "w:position", val=str(round(raise_pt * 2)))
+            add_child(rpr, "w:sz", val=str(round(size * 2)))
+            bullet_in = text_in
         # `w:abstractNum`s must all come before the `w:num`s.
         first_num = numbering.find(qn("w:num"))
         if first_num is not None:
@@ -330,6 +334,12 @@ class ResumeDocx:
         num = add_child(numbering, "w:num", numId=str(num_id))
         add_child(num, "w:abstractNumId", val=str(abstract_id))
         return num_id
+
+    def bullet_glyph(self, marker: str) -> tuple[str, float, float]:
+        """The bullet, its size, and how far to raise it, in points, as RenderCV's `Preamble.j2.typ` draws `marker`."""
+        if marker == "●":
+            return "•", BIG_BULLET_SIZE.pt, BIG_BULLET_RAISE.pt
+        return marker, self.body_pt, 0.0
 
     def add_runs(
         self,
