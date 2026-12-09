@@ -14,6 +14,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
+from itertools import groupby
 from pathlib import Path
 from typing import cast
 
@@ -236,8 +237,11 @@ def split_spans(spans: list[Span], index: int) -> tuple[list[Span], list[Span]]:
 
 
 def spans_width(spans: list[Span], size: float) -> float:
-    # Word doesn't kern across runs, so measure each run on its own.
-    return sum(text_width(s.text, s.bold, s.italic, size) for s in spans)
+    # Word kerns across runs in the same font, like a link and the text after it, so measure those together.
+    return sum(
+        text_width("".join(s.text for s in group), bold, italic, size)
+        for (bold, italic), group in groupby(spans, lambda s: (s.bold, s.italic))
+    )
 
 
 def break_line(spans: list[Span], width: float, size: float) -> tuple[list[Span], list[Span]]:
